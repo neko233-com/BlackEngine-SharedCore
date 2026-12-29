@@ -3,7 +3,7 @@
 // Pure integer math: no wall clock, no threads, no hidden state.
 @Version("1")
 
-pub let ENVELOPE_MAGIC: string = "BESC1";
+pub const ENVELOPE_MAGIC: string = "BESC1";
 
 // ---------------- Math ----------------
 
@@ -16,7 +16,7 @@ pub fn Clamp(v: int64, lo: int64, hi: int64) -> int64 {
 
 pub fn LerpInt(a: int64, b: int64, t: int64, denom: int64) -> int64 {
     if (denom <= 0) { return a; }
-    let tt: int64 = Clamp(t, 0, denom);
+    const tt: int64 = Clamp(t, 0, denom);
     return a + ((b - a) * tt) / denom;
 }
 
@@ -24,12 +24,12 @@ pub fn Approach(cur: int64, target: int64, maxStep: int64) -> int64 {
     var step: int64 = maxStep;
     if (step < 0) { step = -step; }
     if (cur < target) {
-        let next: int64 = cur + step;
+        const next: int64 = cur + step;
         if (next > target) { return target; }
         return next;
     }
     if (cur > target) {
-        let next: int64 = cur - step;
+        const next: int64 = cur - step;
         if (next < target) { return target; }
         return next;
     }
@@ -38,7 +38,7 @@ pub fn Approach(cur: int64, target: int64, maxStep: int64) -> int64 {
 
 pub fn WrapInt(v: int64, lo: int64, hi: int64) -> int64 {
     if (hi < lo) { return v; }
-    let span: int64 = hi - lo + 1;
+    const span: int64 = hi - lo + 1;
     var x: int64 = v - lo;
     while (x < 0) { x += span; }
     while (x >= span) { x -= span; }
@@ -113,7 +113,7 @@ pub fn AdvanceMs(c: Clock, deltaMs: int64) -> int32 {
     }
     if (c.AccumulatorMs >= c.TickMs) {
         // Spiral-of-death guard: drop whole ticks beyond the per-call budget.
-        let drop: int64 = (c.AccumulatorMs / c.TickMs) * c.TickMs;
+        const drop: int64 = (c.AccumulatorMs / c.TickMs) * c.TickMs;
         c.DroppedMs += drop;
         c.AccumulatorMs -= drop;
     }
@@ -144,17 +144,17 @@ pub fn NewInputMap() -> InputMap {
 
 fn EnsureAction(inp: InputMap, action: string) -> ActionState {
     if (inp.Actions.Has(action)) {
-        let existing: ActionState = inp.Actions.Get(action);
+        const existing: ActionState = inp.Actions.Get(action);
         return existing;
     }
-    let st = new ActionState { Pressed: false, Held: false, Released: false };
+    const st = new ActionState { Pressed: false, Held: false, Released: false };
     inp.Actions.Set(action, st);
     return st;
 }
 
 pub fn SetAction(inp: InputMap, action: string, down: bool) -> bool {
     if (action == "") { return false; }
-    let st: ActionState = EnsureAction(inp, action);
+    const st: ActionState = EnsureAction(inp, action);
     if (down) {
         if (!st.Held) { st.Pressed = true; st.Held = true; return true; }
         return false;
@@ -165,27 +165,27 @@ pub fn SetAction(inp: InputMap, action: string, down: bool) -> bool {
 
 pub fn Pressed(inp: InputMap, action: string) -> bool {
     if (!inp.Actions.Has(action)) { return false; }
-    let st: ActionState = inp.Actions.Get(action);
+    const st: ActionState = inp.Actions.Get(action);
     return st.Pressed;
 }
 
 pub fn Held(inp: InputMap, action: string) -> bool {
     if (!inp.Actions.Has(action)) { return false; }
-    let st: ActionState = inp.Actions.Get(action);
+    const st: ActionState = inp.Actions.Get(action);
     return st.Held;
 }
 
 pub fn Released(inp: InputMap, action: string) -> bool {
     if (!inp.Actions.Has(action)) { return false; }
-    let st: ActionState = inp.Actions.Get(action);
+    const st: ActionState = inp.Actions.Get(action);
     return st.Released;
 }
 
 pub fn EndInputFrame(inp: InputMap) {
-    let keys: [string] = inp.Actions.Keys();
+    const keys: [string] = inp.Actions.Keys();
     var i: int32 = 0;
     while (i < keys.Len()) {
-        let st: ActionState = inp.Actions.Get(keys[i]);
+        const st: ActionState = inp.Actions.Get(keys[i]);
         st.Pressed = false;
         st.Released = false;
         i += 1;
@@ -211,13 +211,13 @@ pub class EventBus {
 }
 
 pub fn NewEventBus() -> EventBus {
-    let subs: List<Subscription> = List.New();
-    let q: List<Event> = List.New();
+    const subs: List<Subscription> = List.New();
+    const q: List<Event> = List.New();
     return new EventBus { Subs: subs, Queue: q, NextId: 1 };
 }
 
 pub fn On(bus: EventBus, topic: string) -> int64 {
-    let id: int64 = bus.NextId;
+    const id: int64 = bus.NextId;
     bus.NextId += 1;
     bus.Subs.Push(new Subscription { Id: id, Topic: topic });
     return id;
@@ -252,7 +252,7 @@ pub fn Emit(bus: EventBus, topic: string, payload: string) -> bool {
 pub fn PendingEvents(bus: EventBus) -> int32 { return bus.Queue.Len(); }
 
 pub fn Drain(bus: EventBus) -> List<Event> {
-    let out: List<Event> = List.New();
+    const out: List<Event> = List.New();
     var i: int32 = 0;
     while (i < bus.Queue.Len()) { out.Push(bus.Queue.Get(i)); i += 1; }
     bus.Queue.Clear();
@@ -263,21 +263,21 @@ pub fn Drain(bus: EventBus) -> List<Event> {
 
 // Format: BESC1|<version>|<payloadLen>|<sha256(payload)>|<payload>
 pub fn SealEnvelope(version: int32, payload: string) -> string {
-    let hash: string = Crypto.Sha256(payload);
+    const hash: string = Crypto.Sha256(payload);
     return ENVELOPE_MAGIC + "|" + ToString(version) + "|" + ToString(payload.Len()) + "|" + hash + "|" + payload;
 }
 
 pub fn EnvelopeVersion(text: string) -> int32 {
-    let parts: [string] = text.Split("|");
+    const parts: [string] = text.Split("|");
     if (parts.Len() < 5 || parts[0] != ENVELOPE_MAGIC) { return -1; }
     return parts[1].ToI64() as int32;
 }
 
 pub fn VerifyEnvelope(text: string) -> bool {
-    let parts: [string] = text.Split("|");
+    const parts: [string] = text.Split("|");
     if (parts.Len() < 5 || parts[0] != ENVELOPE_MAGIC) { return false; }
-    let declaredLen: int64 = parts[2].ToI64();
-    let declaredHash: string = parts[3];
+    const declaredLen: int64 = parts[2].ToI64();
+    const declaredHash: string = parts[3];
     var payload: string = parts[4];
     if (parts.Len() > 5) {
         var i: int32 = 5;
@@ -288,7 +288,7 @@ pub fn VerifyEnvelope(text: string) -> bool {
 }
 
 pub fn EnvelopePayload(text: string) -> string {
-    let parts: [string] = text.Split("|");
+    const parts: [string] = text.Split("|");
     if (parts.Len() < 5 || parts[0] != ENVELOPE_MAGIC) { return ""; }
     var payload: string = parts[4];
     if (parts.Len() > 5) {

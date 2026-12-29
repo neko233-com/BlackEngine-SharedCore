@@ -18,24 +18,24 @@ fn math_helpers_clamp_lerp_approach_wrap(){
 
 @Test
 fn rng_is_deterministic_and_restorable(){
-    let a = core.NewRng(42);
-    let b = core.NewRng(42);
-    let r1 = core.NextInt(a, 100);
-    let r2 = core.NextInt(b, 100);
+    const a = core.NewRng(42);
+    const b = core.NewRng(42);
+    const r1 = core.NextInt(a, 100);
+    const r2 = core.NextInt(b, 100);
     AssertEq(r1, r2);
     Assert(core.NextRange(a, 10, 20) >= 10);
     Assert(core.NextRange(a, 10, 20) < 20);
-    let saved: int64 = core.StateOf(a);
-    let n1: int64 = core.NextInt(a, 1000);
-    let c = core.RestoreRng(42, saved);
+    const saved: int64 = core.StateOf(a);
+    const n1: int64 = core.NextInt(a, 1000);
+    const c = core.RestoreRng(42, saved);
     AssertEq(core.NextInt(c, 1000), n1);
-    let p: int64 = core.NextPermille(a);
+    const p: int64 = core.NextPermille(a);
     Assert(p >= 0 && p < 1000);
 }
 
 @Test
 fn fixed_clock_accumulates_and_guards_spiral(){
-    let c = core.NewClock(16, 4);
+    const c = core.NewClock(16, 4);
     AssertEq(core.AdvanceMs(c, 10), 0);
     AssertEq(core.AdvanceMs(c, 10), 1);
     AssertEq(c.Tick, 1);
@@ -49,7 +49,7 @@ fn fixed_clock_accumulates_and_guards_spiral(){
 
 @Test
 fn input_edges_track_press_hold_release(){
-    let inp = core.NewInputMap();
+    const inp = core.NewInputMap();
     Assert(core.SetAction(inp, "jump", true));
     Assert(core.Pressed(inp, "jump"));
     Assert(core.Held(inp, "jump"));
@@ -68,13 +68,13 @@ fn input_edges_track_press_hold_release(){
 
 @Test
 fn event_bus_queues_for_subscribed_topics(){
-    let bus = core.NewEventBus();
-    let id: int64 = core.On(bus, "hit");
+    const bus = core.NewEventBus();
+    const id: int64 = core.On(bus, "hit");
     AssertEq(core.SubscriberCount(bus, "hit"), 1);
     Assert(core.Emit(bus, "hit", "10"));
     Assert(!core.Emit(bus, "miss", "x"));
     AssertEq(core.PendingEvents(bus), 1);
-    let evs = core.Drain(bus);
+    const evs = core.Drain(bus);
     AssertEq(evs.Len(), 1);
     AssertEq(evs.Get(0).Topic, "hit");
     AssertEq(evs.Get(0).Payload, "10");
@@ -86,11 +86,11 @@ fn event_bus_queues_for_subscribed_topics(){
 
 @Test
 fn envelope_roundtrips_and_rejects_tamper(){
-    let text = core.SealEnvelope(3, "gold=10|hp=7");
+    const text = core.SealEnvelope(3, "gold=10|hp=7");
     Assert(core.VerifyEnvelope(text));
     AssertEq(core.EnvelopeVersion(text), 3);
     AssertEq(core.EnvelopePayload(text), "gold=10|hp=7");
-    let bad = text.Replace("gold=10", "gold=99");
+    const bad = text.Replace("gold=10", "gold=99");
     Assert(!core.VerifyEnvelope(bad));
     Assert(!core.VerifyEnvelope("nope"));
     AssertEq(core.EnvelopeVersion("nope"), -1);
