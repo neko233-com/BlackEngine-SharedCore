@@ -50,6 +50,17 @@ pub fn WrapInt(v: int64, lo: int64, hi: int64) -> int64 {
 pub class Rng {
     State: int64;
     Seed: int64;
+
+    fn NextInt(maxExclusive: int64) -> int64 {
+        if (maxExclusive <= 0) { return 0; }
+        self.State = (self.State * 48271) % 2147483647;
+        return (self.State - 1) % maxExclusive;
+    }
+
+    fn NextPermille() -> int64 {
+        self.State = (self.State * 48271) % 2147483647;
+        return self.State % 1000;
+    }
 }
 
 pub fn NewRng(seed: int64) -> Rng {
@@ -58,21 +69,14 @@ pub fn NewRng(seed: int64) -> Rng {
     return new Rng { State: s, Seed: seed };
 }
 
-pub fn NextInt(r: Rng, maxExclusive: int64) -> int64 {
-    if (maxExclusive <= 0) { return 0; }
-    r.State = (r.State * 48271) % 2147483647;
-    return (r.State - 1) % maxExclusive;
-}
+pub fn NextInt(r: Rng, maxExclusive: int64) -> int64 { return r.NextInt(maxExclusive); }
 
 pub fn NextRange(r: Rng, minInclusive: int64, maxExclusive: int64) -> int64 {
     if (maxExclusive <= minInclusive) { return minInclusive; }
     return minInclusive + NextInt(r, maxExclusive - minInclusive);
 }
 
-pub fn NextPermille(r: Rng) -> int64 {
-    r.State = (r.State * 48271) % 2147483647;
-    return r.State % 1000;
-}
+pub fn NextPermille(r: Rng) -> int64 { return r.NextPermille(); }
 
 pub fn StateOf(r: Rng) -> int64 { return r.State; }
 
@@ -91,6 +95,26 @@ pub class Clock {
     MaxSteps: int32;
     StepsLastAdvance: int32;
     DroppedMs: int64;
+
+    fn AdvanceMs(deltaMs: int64) -> int32 {
+        var d: int64 = deltaMs;
+        if (d < 0) { d = 0; }
+        self.AccumulatorMs += d;
+        var steps: int32 = 0;
+        while (self.AccumulatorMs >= self.TickMs && steps < self.MaxSteps) {
+            self.AccumulatorMs -= self.TickMs;
+            self.Tick += 1;
+            steps += 1;
+        }
+        if (self.AccumulatorMs >= self.TickMs) {
+            // Spiral-of-death guard: drop whole ticks beyond the per-call budget.
+            const drop: int64 = (self.AccumulatorMs / self.TickMs) * self.TickMs;
+            self.DroppedMs += drop;
+            self.AccumulatorMs -= drop;
+        }
+        self.StepsLastAdvance = steps;
+        return steps;
+    }
 }
 
 pub fn NewClock(tickMs: int64, maxSteps: int32) -> Clock {
@@ -101,25 +125,7 @@ pub fn NewClock(tickMs: int64, maxSteps: int32) -> Clock {
     return new Clock { TickMs: ms, AccumulatorMs: 0, Tick: 0, MaxSteps: maxS, StepsLastAdvance: 0, DroppedMs: 0 };
 }
 
-pub fn AdvanceMs(c: Clock, deltaMs: int64) -> int32 {
-    var d: int64 = deltaMs;
-    if (d < 0) { d = 0; }
-    c.AccumulatorMs += d;
-    var steps: int32 = 0;
-    while (c.AccumulatorMs >= c.TickMs && steps < c.MaxSteps) {
-        c.AccumulatorMs -= c.TickMs;
-        c.Tick += 1;
-        steps += 1;
-    }
-    if (c.AccumulatorMs >= c.TickMs) {
-        // Spiral-of-death guard: drop whole ticks beyond the per-call budget.
-        const drop: int64 = (c.AccumulatorMs / c.TickMs) * c.TickMs;
-        c.DroppedMs += drop;
-        c.AccumulatorMs -= drop;
-    }
-    c.StepsLastAdvance = steps;
-    return steps;
-}
+pub fn AdvanceMs(c: Clock, deltaMs: int64) -> int32 { return c.AdvanceMs(deltaMs); }
 
 pub fn AlphaPermille(c: Clock) -> int64 {
     if (c.TickMs <= 0) { return 0; }
@@ -136,32 +142,38 @@ pub class ActionState {
 
 pub class InputMap {
     Actions: Map<string, ActionState>;
+
+    fn SetAction(action: string, down: bool) -> bool {
+        if (action == "") { return false; }
+        if (!self.Actions.Has(action)) {
+            self.Actions.Set(action, new ActionState { Pressed: false, Held: false, Released: false });
+        }
+        const st: ActionState = self.Actions.Get(action);
+        if (down) {
+            if (!st.Held) { st.Pressed = true; st.Held = true; return true; }
+            return false;
+        }
+        if (st.Held) { st.Held = false; st.Released = true; return true; }
+        return false;
+    }
+
+    fn EndInputFrame() {
+        const keys: [string] = self.Actions.Keys();
+        var i: int32 = 0;
+        while (i < keys.Len()) {
+            const st: ActionState = self.Actions.Get(keys[i]);
+            st.Pressed = false;
+            st.Released = false;
+            i += 1;
+        }
+    }
 }
 
 pub fn NewInputMap() -> InputMap {
     return new InputMap { Actions: Map.New() };
 }
 
-fn EnsureAction(inp: InputMap, action: string) -> ActionState {
-    if (inp.Actions.Has(action)) {
-        const existing: ActionState = inp.Actions.Get(action);
-        return existing;
-    }
-    const st = new ActionState { Pressed: false, Held: false, Released: false };
-    inp.Actions.Set(action, st);
-    return st;
-}
-
-pub fn SetAction(inp: InputMap, action: string, down: bool) -> bool {
-    if (action == "") { return false; }
-    const st: ActionState = EnsureAction(inp, action);
-    if (down) {
-        if (!st.Held) { st.Pressed = true; st.Held = true; return true; }
-        return false;
-    }
-    if (st.Held) { st.Held = false; st.Released = true; return true; }
-    return false;
-}
+pub fn SetAction(inp: InputMap, action: string, down: bool) -> bool { return inp.SetAction(action, down); }
 
 pub fn Pressed(inp: InputMap, action: string) -> bool {
     if (!inp.Actions.Has(action)) { return false; }
@@ -181,16 +193,7 @@ pub fn Released(inp: InputMap, action: string) -> bool {
     return st.Released;
 }
 
-pub fn EndInputFrame(inp: InputMap) {
-    const keys: [string] = inp.Actions.Keys();
-    var i: int32 = 0;
-    while (i < keys.Len()) {
-        const st: ActionState = inp.Actions.Get(keys[i]);
-        st.Pressed = false;
-        st.Released = false;
-        i += 1;
-    }
-}
+pub fn EndInputFrame(inp: InputMap) { inp.EndInputFrame(); }
 
 // ---------------- Event bus ----------------
 
@@ -208,6 +211,37 @@ pub class EventBus {
     Subs: List<Subscription>;
     Queue: List<Event>;
     NextId: int64;
+
+    fn On(topic: string) -> int64 {
+        const id: int64 = self.NextId;
+        self.NextId += 1;
+        self.Subs.Push(new Subscription { Id: id, Topic: topic });
+        return id;
+    }
+
+    fn Off(id: int64) -> bool {
+        var i: int32 = 0;
+        while (i < self.Subs.Len()) {
+            if (self.Subs.Get(i).Id == id) { self.Subs.RemoveAt(i); return true; }
+            i += 1;
+        }
+        return false;
+    }
+
+    fn Emit(topic: string, payload: string) -> bool {
+        if (topic == "") { return false; }
+        if (SubscriberCount(self, topic) == 0) { return false; }
+        self.Queue.Push(new Event { Topic: topic, Payload: payload });
+        return true;
+    }
+
+    fn Drain() -> List<Event> {
+        const out: List<Event> = List.New();
+        var i: int32 = 0;
+        while (i < self.Queue.Len()) { out.Push(CopyEvent(self.Queue.Get(i))); i += 1; }
+        self.Queue.Clear();
+        return out;
+    }
 }
 
 pub fn NewEventBus() -> EventBus {
@@ -216,21 +250,9 @@ pub fn NewEventBus() -> EventBus {
     return new EventBus { Subs: subs, Queue: q, NextId: 1 };
 }
 
-pub fn On(bus: EventBus, topic: string) -> int64 {
-    const id: int64 = bus.NextId;
-    bus.NextId += 1;
-    bus.Subs.Push(new Subscription { Id: id, Topic: topic });
-    return id;
-}
+pub fn On(bus: EventBus, topic: string) -> int64 { return bus.On(topic); }
 
-pub fn Off(bus: EventBus, id: int64) -> bool {
-    var i: int32 = 0;
-    while (i < bus.Subs.Len()) {
-        if (bus.Subs.Get(i).Id == id) { bus.Subs.RemoveAt(i); return true; }
-        i += 1;
-    }
-    return false;
-}
+pub fn Off(bus: EventBus, id: int64) -> bool { return bus.Off(id); }
 
 pub fn SubscriberCount(bus: EventBus, topic: string) -> int32 {
     var n: int32 = 0;
@@ -242,22 +264,11 @@ pub fn SubscriberCount(bus: EventBus, topic: string) -> int32 {
     return n;
 }
 
-pub fn Emit(bus: EventBus, topic: string, payload: string) -> bool {
-    if (topic == "") { return false; }
-    if (SubscriberCount(bus, topic) == 0) { return false; }
-    bus.Queue.Push(new Event { Topic: topic, Payload: payload });
-    return true;
-}
+pub fn Emit(bus: EventBus, topic: string, payload: string) -> bool { return bus.Emit(topic, payload); }
 
 pub fn PendingEvents(bus: EventBus) -> int32 { return bus.Queue.Len(); }
 
-pub fn Drain(bus: EventBus) -> List<Event> {
-    const out: List<Event> = List.New();
-    var i: int32 = 0;
-    while (i < bus.Queue.Len()) { out.Push(bus.Queue.Get(i)); i += 1; }
-    bus.Queue.Clear();
-    return out;
-}
+pub fn Drain(bus: EventBus) -> List<Event> { return bus.Drain(); }
 
 // ---------------- Versioned save envelope (text) ----------------
 
@@ -296,4 +307,10 @@ pub fn EnvelopePayload(text: string) -> string {
         while (i < parts.Len()) { payload += "|" + parts[i]; i += 1; }
     }
     return payload;
+}
+
+fn CopyEvent(src: Event) -> Event {
+    return new Event {
+        Topic: src.Topic, Payload: src.Payload
+    };
 }
