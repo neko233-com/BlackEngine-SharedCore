@@ -1,0 +1,100 @@
+import "../src/Lib.wang" as SharedCore;
+
+@Test
+fn EventMailboxRejectsInvalidConfigurationWithoutAllocatingSlots() {
+    const invalid = SharedCore.NewEventMailbox(65537, 16, 8);
+    Assert(!invalid.IsValid());
+    AssertEq(invalid.GetResidentSlotCount(), 0);
+    AssertEq(SharedCore.PublishEvent(invalid, "game", "x"), "InvalidConfiguration");
+    const read = SharedCore.ReceiveEvent(invalid);
+    Assert(!read.IsOk());
+    AssertEq(read.GetCode(), "InvalidConfiguration");
+    Assert(!SharedCore.CloseEventMailbox(invalid));
+    const overEvent = SharedCore.NewEventMailbox(1, 8, 9);
+    const empty = SharedCore.NewEventMailbox(0, 8, 8);
+    const overBudget = SharedCore.NewEventMailbox(1, 67108865, 8);
+    Assert(!overEvent.IsValid());
+    Assert(!empty.IsValid());
+    Assert(!overBudget.IsValid());
+}
+
+@Test
+fn EventMailboxFifoRefillAndFullBackpressure() {
+    const mailbox = SharedCore.NewEventMailbox(2, 32, 16);
+    Assert(mailbox.IsValid());
+    AssertEq(mailbox.GetCapacity(), 2);
+    Assert(!mailbox.IsClosed());
+    AssertEq(mailbox.GetResidentSlotCount(), 2);
+    AssertEq(SharedCore.PublishEvent(mailbox, "a", "one"), "Ok");
+    AssertEq(SharedCore.PublishEvent(mailbox, "b", "two"), "Ok");
+    AssertEq(mailbox.GetCount(), 2);
+    AssertEq(mailbox.GetQueuedUtf8Bytes(), 8);
+    AssertEq(SharedCore.PublishEvent(mailbox, "c", "three"), "QueueFull");
+    AssertEq(mailbox.GetCount(), 2);
+    AssertEq(mailbox.GetQueuedUtf8Bytes(), 8);
+
+    const first = SharedCore.ReceiveEvent(mailbox);
+    Assert(first.IsOk());
+    AssertEq(first.GetTopic(), "a");
+    AssertEq(first.GetPayload(), "one");
+    AssertEq(mailbox.GetCount(), 1);
+    AssertEq(mailbox.GetQueuedUtf8Bytes(), 4);
+    AssertEq(SharedCore.PublishEvent(mailbox, "c", "three"), "Ok");
+    AssertEq(mailbox.GetResidentSlotCount(), 2);
+    const second = SharedCore.ReceiveEvent(mailbox);
+    const third = SharedCore.ReceiveEvent(mailbox);
+    Assert(second.IsOk());
+    Assert(third.IsOk());
+    AssertEq(second.GetTopic(), "b");
+    AssertEq(third.GetTopic(), "c");
+    AssertEq(third.GetPayload(), "three");
+    AssertEq(first.GetPayload(), "one");
+    AssertEq(mailbox.GetCount(), 0);
+    AssertEq(mailbox.GetQueuedUtf8Bytes(), 0);
+    const empty = SharedCore.ReceiveEvent(mailbox);
+    AssertEq(empty.GetCode(), "Empty");
+}
+
+@Test
+fn EventMailboxChargesExactUtf8BytesAndDoesNotMutateOnRefusal() {
+    const mailbox = SharedCore.NewEventMailbox(3, 7, 6);
+    AssertEq(SharedCore.PublishEvent(mailbox, "", "x"), "InvalidTopic");
+    AssertEq(SharedCore.PublishEvent(mailbox, "t", "中文"), "EventTooLarge");
+    AssertEq(mailbox.GetCount(), 0);
+    AssertEq(mailbox.GetQueuedUtf8Bytes(), 0);
+    AssertEq(SharedCore.PublishEvent(mailbox, "t", "中"), "Ok");
+    AssertEq(SharedCore.PublishEvent(mailbox, "t", "a"), "Ok");
+    AssertEq(mailbox.GetQueuedUtf8Bytes(), 6);
+    AssertEq(SharedCore.PublishEvent(mailbox, "t", "b"), "ByteBudgetExceeded");
+    AssertEq(mailbox.GetCount(), 2);
+    AssertEq(mailbox.GetQueuedUtf8Bytes(), 6);
+    const read = SharedCore.ReceiveEvent(mailbox);
+    AssertEq(read.GetPayload(), "中");
+    AssertEq(mailbox.GetQueuedUtf8Bytes(), 2);
+    AssertEq(SharedCore.PublishEvent(mailbox, "t", "😀"), "Ok");
+    AssertEq(mailbox.GetQueuedUtf8Bytes(), 7);
+    const ascii = SharedCore.ReceiveEvent(mailbox);
+    const emoji = SharedCore.ReceiveEvent(mailbox);
+    AssertEq(ascii.GetPayload(), "a");
+    AssertEq(emoji.GetPayload(), "😀");
+    AssertEq(mailbox.GetQueuedUtf8Bytes(), 0);
+}
+
+@Test
+fn EventMailboxCloseRejectsNewWorkButDrainsAcceptedWork() {
+    const mailbox = SharedCore.NewEventMailbox(2, 16, 8);
+    AssertEq(SharedCore.PublishEvent(mailbox, "turn", ""), "Ok");
+    Assert(SharedCore.CloseEventMailbox(mailbox));
+    Assert(!SharedCore.CloseEventMailbox(mailbox));
+    Assert(mailbox.IsClosed());
+    AssertEq(SharedCore.PublishEvent(mailbox, "turn", "x"), "Closed");
+    AssertEq(mailbox.GetCount(), 1);
+    const accepted = SharedCore.ReceiveEvent(mailbox);
+    Assert(accepted.IsOk());
+    AssertEq(accepted.GetTopic(), "turn");
+    AssertEq(accepted.GetPayload(), "");
+    const closed = SharedCore.ReceiveEvent(mailbox);
+    Assert(!closed.IsOk());
+    AssertEq(closed.GetCode(), "Closed");
+    AssertEq(mailbox.GetQueuedUtf8Bytes(), 0);
+}

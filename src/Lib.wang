@@ -314,3 +314,132 @@ fn CopyEvent(src: Event) -> Event {
         Topic: src.Topic, Payload: src.Payload
     };
 }
+
+// ---------------- Bounded single-owner game event mailbox ----------------
+//
+// This additive queue is not a task channel or a thread-safe event bus. A
+// gameplay loop owns one mailbox and explicitly handles backpressure.
+pub class EventMailboxRead {
+    private Ok: bool;
+    private Code: string;
+    private Topic: string;
+    private Payload: string;
+
+    pub fn IsOk() -> bool { return self.Ok; }
+    pub fn GetCode() -> string { return self.Code; }
+    pub fn GetTopic() -> string { return self.Topic; }
+    pub fn GetPayload() -> string { return self.Payload; }
+}
+
+pub class EventMailbox {
+    private Valid: bool;
+    private Closed: bool;
+    private Capacity: int32;
+    private MaxQueuedUtf8Bytes: int32;
+    private MaxEventUtf8Bytes: int32;
+    private Count: int32;
+    private QueuedUtf8Bytes: int32;
+    private Head: int32;
+    private Topics: List<string>;
+    private Payloads: List<string>;
+    private Charges: List<int32>;
+
+    pub fn IsValid() -> bool { return self.Valid; }
+    pub fn IsClosed() -> bool { return self.Closed; }
+    pub fn GetCapacity() -> int32 { return self.Capacity; }
+    pub fn GetCount() -> int32 { return self.Count; }
+    pub fn GetQueuedUtf8Bytes() -> int32 { return self.QueuedUtf8Bytes; }
+    pub fn GetResidentSlotCount() -> int32 { return self.Topics.Len(); }
+
+    fn TryPublish(topic: string, payload: string) -> string {
+        if (!self.Valid) { return "InvalidConfiguration"; }
+        if (self.Closed) { return "Closed"; }
+        if (topic.Len() == 0 || topic.Len() > 128) { return "InvalidTopic"; }
+        if (self.Count >= self.Capacity) { return "QueueFull"; }
+
+        // String.Len counts Unicode scalars, not bytes. Reject a cheap lower
+        // bound first so UTF-8 size measurement cannot create unbounded scratch.
+        if (topic.Len() > self.MaxEventUtf8Bytes ||
+            payload.Len() > self.MaxEventUtf8Bytes - topic.Len()) {
+            return "EventTooLarge";
+        }
+        const charge: int32 = topic.AsBytes().Len() + payload.AsBytes().Len();
+        if (charge > self.MaxEventUtf8Bytes) { return "EventTooLarge"; }
+        if (charge > self.MaxQueuedUtf8Bytes - self.QueuedUtf8Bytes) {
+            return "ByteBudgetExceeded";
+        }
+
+        const slot: int32 = (self.Head + self.Count) % self.Capacity;
+        self.Topics.Set(slot, topic);
+        self.Payloads.Set(slot, payload);
+        self.Charges.Set(slot, charge);
+        self.Count += 1;
+        self.QueuedUtf8Bytes += charge;
+        return "Ok";
+    }
+
+    fn TryReceive() -> EventMailboxRead {
+        if (!self.Valid) {
+            return new EventMailboxRead { Ok: false, Code: "InvalidConfiguration", Topic: "", Payload: "" };
+        }
+        if (self.Count == 0) {
+            if (self.Closed) {
+                return new EventMailboxRead { Ok: false, Code: "Closed", Topic: "", Payload: "" };
+            }
+            return new EventMailboxRead { Ok: false, Code: "Empty", Topic: "", Payload: "" };
+        }
+
+        const slot: int32 = self.Head;
+        const topic: string = self.Topics.Get(slot);
+        const payload: string = self.Payloads.Get(slot);
+        self.QueuedUtf8Bytes -= self.Charges.Get(slot);
+        // Retire retained strings immediately and reuse fixed resident slots.
+        self.Topics.Set(slot, "");
+        self.Payloads.Set(slot, "");
+        self.Charges.Set(slot, 0);
+        self.Head = (self.Head + 1) % self.Capacity;
+        self.Count -= 1;
+        return new EventMailboxRead { Ok: true, Code: "Ok", Topic: topic, Payload: payload };
+    }
+
+    fn Close() -> bool {
+        if (!self.Valid || self.Closed) { return false; }
+        self.Closed = true;
+        return true;
+    }
+}
+
+pub fn NewEventMailbox(capacity: int32, maxQueuedUtf8Bytes: int32, maxEventUtf8Bytes: int32) -> EventMailbox {
+    const topics: List<string> = List.New();
+    const payloads: List<string> = List.New();
+    const charges: List<int32> = List.New();
+    const valid: bool = capacity >= 1 && capacity <= 65536 &&
+        maxQueuedUtf8Bytes >= 1 && maxQueuedUtf8Bytes <= 67108864 &&
+        maxEventUtf8Bytes >= 1 && maxEventUtf8Bytes <= 1048576 &&
+        maxEventUtf8Bytes <= maxQueuedUtf8Bytes;
+    if (valid) {
+        var slot: int32 = 0;
+        while (slot < capacity) {
+            topics.Push("");
+            payloads.Push("");
+            charges.Push(0);
+            slot += 1;
+        }
+    }
+    return new EventMailbox { Valid: valid, Closed: false, Capacity: capacity,
+        MaxQueuedUtf8Bytes: maxQueuedUtf8Bytes, MaxEventUtf8Bytes: maxEventUtf8Bytes,
+        Count: 0, QueuedUtf8Bytes: 0, Head: 0,
+        Topics: topics, Payloads: payloads, Charges: charges };
+}
+
+pub fn PublishEvent(mailbox: EventMailbox, topic: string, payload: string) -> string {
+    return mailbox.TryPublish(topic, payload);
+}
+
+pub fn ReceiveEvent(mailbox: EventMailbox) -> EventMailboxRead {
+    return mailbox.TryReceive();
+}
+
+pub fn CloseEventMailbox(mailbox: EventMailbox) -> bool {
+    return mailbox.Close();
+}
